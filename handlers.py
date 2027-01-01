@@ -133,6 +133,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "`/remove_supervisor <id>`\n"
             "`/list_supervisors`\n"
             "`/add_responder <id> <Name>`\n"
+            "`/remove_responder <id>` - Remove a responder\n"
             "`/list_team` - See all staff\n"
             "`/free_responder <id>`\n"
             "`/export` - CSV Report\n"
@@ -559,7 +560,40 @@ async def admin_add_responder(update: Update, context: ContextTypes.DEFAULT_TYPE
         db.add_responder(new_id, name)
         await update.message.reply_text(f"✅ Added responder {name} ({new_id}).")
     except: await update.message.reply_text("Usage: /add_responder <telegram_id> <Name>")
+async def admin_remove_responder(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id not in ADMIN_IDS and not db.is_admin(update.effective_user.id): return
+    try:
+        target_id = int(context.args[0])
 
+        # Check the responder exists
+        resp = supabase.table("responders").select("name, active_case_id").eq("telegram_id", target_id).execute()
+        if not resp.data:
+            await update.message.reply_text("❌ No responder found with that Telegram ID.")
+            return
+
+        # Prevent removal while they have an active case
+        if resp.data[0].get("active_case_id"):
+            await update.message.reply_text(
+                "⚠️ This responder has an active case. Use `/free_responder " + str(target_id) + "` first, then remove them.",
+                parse_mode="Markdown"
+            )
+            return
+
+        name = resp.data[0].get("name", str(target_id))
+        db.remove_responder(target_id)
+        await update.message.reply_text(f"✅ Removed responder {name} (`{target_id}`).", parse_mode="Markdown")
+
+        # Optionally notify the removed responder
+        try:
+            await context.bot.send_message(
+                chat_id=target_id,
+                text="⚠️ You have been removed from the SPE responder team by an Admin."
+            )
+        except Exception:
+            pass
+
+    except (IndexError, ValueError):
+        await update.message.reply_text("Usage: `/remove_responder <telegram_id>`", parse_mode="Markdown")
 async def admin_add_supervisor(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id not in ADMIN_IDS and not db.is_admin(update.effective_user.id): return
     try:
@@ -770,3 +804,4 @@ async def handle_escalate_command(update: Update, context: ContextTypes.DEFAULT_
         text=f"🚨 *ESCALATED CASE #{str(active_case_id)[:8]}*\n\nTarget Responder: {target_name}\nReason: {reason}\n\nClick the button below to take over this case.",
         reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown"
     )
+    
